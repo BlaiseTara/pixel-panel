@@ -1,0 +1,6 @@
+# Google/Pixel USB access for adb.
+#
+# TAG+="uaccess" uses systemd-logind's ACL support to give the currently
+# logged-in desktop user access to the device.  This is the only root step
+# Pixel Panel needs.
+SUBSYSTEM=="usb", ATTR{idVendor}=="18d1", TAG+="uaccess"

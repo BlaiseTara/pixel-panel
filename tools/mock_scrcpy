@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""Mock scrcpy window used for testing Pixel Panel without a phone."""
+
+from __future__ import annotations
+
+import signal
+import sys
+import time
+
+from PySide6.QtCore import QPointF, QRectF, QTimer, Qt
+from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPen
+from PySide6.QtWidgets import QApplication, QWidget
+
+
+def argument(name: str, default: str = "") -> str:
+    try:
+        index = sys.argv.index(name)
+        return sys.argv[index + 1]
+    except (ValueError, IndexError):
+        return default
+
+
+class MockPhone(QWidget):
+    """A neutral fake Android home screen, used only for docs and tests."""
+
+    def __init__(self) -> None:
+        super().__init__(None)
+        self.setWindowTitle(argument("--window-title", "MockPhone"))
+        self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
+        self.setAttribute(Qt.WA_OpaquePaintEvent)
+        timer = QTimer(self)
+        timer.setInterval(1000)
+        timer.timeout.connect(self.update)
+        timer.start()
+
+    def _tile(self, painter: QPainter, rect: QRectF, color: str, glyph: str) -> None:
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(color))
+        painter.drawRoundedRect(rect, rect.width() * 0.24, rect.width() * 0.24)
+        painter.setPen(QColor("#f2f6ff"))
+        font = QFont("Sans", max(9, int(rect.width() * 0.38)))
+        font.setWeight(QFont.DemiBold)
+        painter.setFont(font)
+        painter.drawText(rect, Qt.AlignCenter, glyph)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        del event
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        rect = QRectF(self.rect())
+        width = rect.width()
+        height = rect.height()
+
+        gradient = QLinearGradient(0, 0, width, height)
+        gradient.setColorAt(0.0, QColor("#0c1424"))
+        gradient.setColorAt(0.55, QColor("#16335b"))
+        gradient.setColorAt(1.0, QColor("#08101c"))
+        painter.fillRect(rect, gradient)
+
+        # Soft wallpaper accents.
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(67, 112, 188, 55))
+        painter.drawEllipse(QPointF(width * 0.18, height * 0.25), width * 0.42, width * 0.42)
+        painter.setBrush(QColor(28, 132, 118, 38))
+        painter.drawEllipse(QPointF(width * 0.92, height * 0.68), width * 0.55, width * 0.55)
+
+        # Status bar.
+        painter.setPen(QColor("#e9f0ff"))
+        painter.setFont(QFont("Sans", max(7, int(width * 0.034)), QFont.DemiBold))
+        painter.drawText(
+            QRectF(width * 0.07, height * 0.012, width * 0.25, height * 0.035),
+            Qt.AlignVCenter | Qt.AlignLeft,
+            time.strftime("%H:%M"),
+        )
+        painter.setPen(QPen(QColor("#c9d8f2"), max(1.0, width * 0.004)))
+        for index in range(3):
+            radius = width * (0.012 + index * 0.006)
+            painter.drawArc(
+                QRectF(width * 0.80 - radius, height * 0.027 - radius, radius * 2, radius * 2),
+                30 * 16,
+                120 * 16,
+            )
+        battery = QRectF(width * 0.88, height * 0.018, width * 0.065, height * 0.017)
+        painter.drawRoundedRect(battery, 2, 2)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor("#dce9ff"))
+        painter.drawRoundedRect(
+            QRectF(battery.left() + 2, battery.top() + 2, battery.width() * 0.72, battery.height() - 4),
+            1,
+            1,
+        )
+
+        # Clock and date.
+        painter.setPen(QColor("#f4f7ff"))
+        clock_font = QFont("Sans", max(28, int(width * 0.19)))
+        clock_font.setWeight(QFont.Light)
+        painter.setFont(clock_font)
+        painter.drawText(
+            QRectF(0, height * 0.085, width, height * 0.13),
+            Qt.AlignHCenter | Qt.AlignVCenter,
+            time.strftime("%H:%M"),
+        )
+        painter.setPen(QColor("#a9c2e8"))
+        painter.setFont(QFont("Sans", max(8, int(width * 0.036))))
+        painter.drawText(
+            QRectF(0, height * 0.205, width, height * 0.035),
+            Qt.AlignHCenter,
+            time.strftime("%A, %B %d"),
+        )
+
+        # App grid.
+        colors = ["#4f7cff", "#2fa78f", "#e0a14c", "#bd6ee8", "#ef6f79", "#4ca6c8", "#8b6fe8", "#3dbb72"]
+        glyphs = ["P", "M", "C", "S", "N", "T", "W", "G"]
+        margin = width * 0.10
+        gap = width * 0.035
+        tile = (width - 2 * margin - 3 * gap) / 4
+        top = height * 0.285
+        for row in range(4):
+            for column in range(4):
+                index = (row * 4 + column) % len(colors)
+                tile_rect = QRectF(
+                    margin + column * (tile + gap),
+                    top + row * (tile + gap),
+                    tile,
+                    tile,
+                )
+                self._tile(painter, tile_rect, colors[index], glyphs[index])
+
+        # Dock.
+        dock_size = width * 0.14
+        dock_y = height * 0.885
+        dock_gap = (width - 4 * dock_size) / 5
+        for index, color in enumerate(("#e7eefb", "#e7eefb", "#e7eefb", "#e7eefb")):
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(color))
+            painter.drawEllipse(
+                QPointF(dock_gap + index * (dock_size + dock_gap) + dock_size / 2, dock_y),
+                dock_size / 2,
+                dock_size / 2,
+            )
+
+        # Navigation bar.
+        painter.setPen(QPen(QColor(255, 255, 255, 120), max(1.0, width * 0.006)))
+        painter.drawLine(
+            QPointF(width * 0.38, height * 0.975),
+            QPointF(width * 0.62, height * 0.975),
+        )
+        painter.end()
+
+
+def main() -> int:
+    app = QApplication([sys.argv[0]])
+    window = MockPhone()
+    window.resize(420, 943)
+    window.show()
+
+    signal.signal(signal.SIGINT, lambda *_: app.quit())
+    signal.signal(signal.SIGTERM, lambda *_: app.quit())
+
+    ticker = QTimer()
+    ticker.timeout.connect(lambda: None)
+    ticker.start(200)
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

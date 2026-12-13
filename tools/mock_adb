@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Fake adb used by the developer tests and docs screenshots.
+set -u
+args="$*"
+
+if [[ "$args" == *"devices"* ]]; then
+    printf 'List of devices attached\nMOCKPIXEL\tdevice\n'
+    exit 0
+fi
+
+if [[ "$args" == *"dumpsys battery"* ]]; then
+    printf 'Current Battery Service state:\n  level: 87\n  status: 2\n  USB powered: true\n'
+    exit 0
+fi
+
+if [[ "$args" == *"wm size"* ]]; then
+    printf 'Physical size: 1080x2424\n'
+    exit 0
+fi
+
+if [[ "$args" == *"dumpsys window displays"* ]]; then
+    printf '  init=1080x2424 cur=1080x2424 app=1080x2424\n'
+    exit 0
+fi
+
+if [[ "$args" == *"dumpsys input"* ]]; then
+    printf '  SurfaceOrientation: 0\n'
+    exit 0
+fi
+
+if [[ "$args" == *"dumpsys notification"* ]]; then
+    printf 'Current Notification Manager state:\n  Notification List:\n'
+    exit 0
+fi
+
+if [[ "$args" == *"version"* ]]; then
+    printf 'Android Debug Bridge version 1.0.41 (mock)\n'
+    exit 0
+fi
+
+exit 0

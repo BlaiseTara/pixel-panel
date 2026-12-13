@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+vendor/
+*.tar.gz
+*.zip
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.log
+.idea/
+.vscode/
+.DS_Store
+dist/
+build/
