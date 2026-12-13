@@ -9,8 +9,10 @@ microphone.
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
 
 <p align="center">
-  <img src="docs/pixel-panel.png" width="360" alt="Pixel Panel showing an Android phone inside a phone-shaped side panel with a control handle">
+  <img src="docs/pixel-panel.png" width="360" alt="Pixel Panel showing a real Pixel 10 home screen inside a phone-shaped side panel with its control handle">
 </p>
+
+<p align="center"><sub>Real Pixel 10 running Android 17, mirrored into the panel.</sub></p>
 
 The handle stays at the screen edge. Click it to slide the panel in or out, or
 right-click it for more options.
