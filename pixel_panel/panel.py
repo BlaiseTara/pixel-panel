@@ -37,15 +37,26 @@ from PySide6.QtGui import (
     QPen,
 )
 from PySide6.QtNetwork import QLocalServer
-from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QWidget
+from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMenu, QWidget
 
-from . import adb, config, kwin, microphone, notifications, panel_control, paths, util
+from . import adb, config, kwin, microphone, notifications, panel_control, paths, phone_files, util
+from .file_browser import PhoneFileDialog
 from .metrics import FRAME_BOTTOM, FRAME_SIDE, FRAME_TOP, Layout, Rect, compute_layout
 from .x11 import X11, X11Error
 
 log = logging.getLogger(__name__)
 
 REMOTE_IMAGE_DIR = "/sdcard/Pictures/PixelPanel"
+
+
+def _friendly_path(path: Path) -> str:
+    home = Path.home()
+    if path == home:
+        return "~"
+    try:
+        return f"~/{path.relative_to(home)}"
+    except ValueError:
+        return str(path)
 
 
 class ScreenshotWorker(QThread):
@@ -150,6 +161,45 @@ class PushImagesWorker(QThread):
         self.done.emit(sent, "\n".join(errors))
 
 
+class PushFilesWorker(QThread):
+    """Send arbitrary local files to the phone's Download/PixelPanel folder."""
+
+    done = Signal(int, str)
+
+    def __init__(self, serial: str, files: list[Path]) -> None:
+        super().__init__()
+        self.serial = serial
+        self.files = files
+
+    def run(self) -> None:
+        try:
+            sent, errors = phone_files.push_files(self.serial, self.files)
+        except Exception as exc:
+            sent, errors = 0, str(exc)
+        self.done.emit(sent, errors)
+
+
+class PullFilesWorker(QThread):
+    """Copy selected phone files into a local folder."""
+
+    done = Signal(int, str, str)
+
+    def __init__(self, serial: str, remote_paths: list[str], destination: Path) -> None:
+        super().__init__()
+        self.serial = serial
+        self.remote_paths = remote_paths
+        self.destination = destination
+
+    def run(self) -> None:
+        try:
+            saved, errors = phone_files.pull_files(
+                self.serial, self.remote_paths, self.destination
+            )
+            self.done.emit(len(saved), str(self.destination), errors)
+        except Exception as exc:
+            self.done.emit(0, str(self.destination), str(exc))
+
+
 class TabWindow(QWidget):
     toggled = Signal()
     stop_requested = Signal()
@@ -163,6 +213,8 @@ class TabWindow(QWidget):
     clipboard_requested = Signal()
     screenshot_requested = Signal()
     image_requested = Signal()
+    send_files_requested = Signal()
+    browse_files_requested = Signal()
     microphone_requested = Signal()
 
     _BUTTONS = (
@@ -510,6 +562,14 @@ class TabWindow(QWidget):
         image.triggered.connect(self.image_requested.emit)
         menu.addAction(image)
 
+        send_files = QAction("Send file(s) to phone…", menu)
+        send_files.triggered.connect(self.send_files_requested.emit)
+        menu.addAction(send_files)
+
+        browse_files = QAction("Browse && download phone files…", menu)
+        browse_files.triggered.connect(self.browse_files_requested.emit)
+        menu.addAction(browse_files)
+
         mic = QAction(
             "Turn phone microphone off" if self._microphone_active else "Turn phone microphone on",
             menu,
@@ -652,6 +712,8 @@ class Panel:
 
         self._screenshot_worker: ScreenshotWorker | None = None
         self._push_worker: PushImagesWorker | None = None
+        self._send_worker: PushFilesWorker | None = None
+        self._pull_worker: PullFilesWorker | None = None
         self._notifications_seen: dict[str, tuple[str, str, str]] = {}
         self._notifications_initialized = False
         self.microphone = microphone.Microphone(self.serial)
@@ -671,6 +733,8 @@ class Panel:
         self.tab.clipboard_requested.connect(self.send_clipboard)
         self.tab.screenshot_requested.connect(self.send_screenshot)
         self.tab.image_requested.connect(self.send_image_files)
+        self.tab.send_files_requested.connect(self.send_files)
+        self.tab.browse_files_requested.connect(self.browse_phone_files)
         self.tab.microphone_requested.connect(self.toggle_microphone)
         self.tab.set_open(self.visible)
 
@@ -1110,7 +1174,7 @@ class Panel:
         try:
             if not connection.waitForReadyRead(300):
                 return
-            command = bytes(connection.readAll()).decode("utf-8", "replace").strip().lower()
+            command = bytes(connection.readAll()).decode("utf-8", "replace").strip()
             reply = self._handle_command(command)
             connection.write((reply + "\n").encode())
             connection.flush()
@@ -1121,7 +1185,7 @@ class Panel:
 
     def _handle_command(self, command: str) -> str:
         parts = command.split(maxsplit=1)
-        name = parts[0]
+        name = parts[0].lower()
         argument = parts[1] if len(parts) > 1 else ""
 
         if name == "toggle":
@@ -1155,6 +1219,17 @@ class Panel:
                 return "error missing-path"
             self._push_files([Path(argument).expanduser()])
             return "ok image=1"
+        if name == "send-file":
+            if not argument:
+                return "error missing-path"
+            path = Path(argument).expanduser()
+            if not path.is_file():
+                return "error not-a-file"
+            self._send_files([path])
+            return "ok file=1"
+        if name == "browse-files":
+            QTimer.singleShot(0, self.browse_phone_files)
+            return "ok browse=1"
         if name == "mic":
             mode = argument.strip().lower()
             if mode not in ("", "on", "off", "toggle"):
@@ -1314,7 +1389,7 @@ class Panel:
         if binary is None:
             util.notify("Image transfer failed", "adb was not found.", key="image-push", urgency="critical")
             return
-        if self._push_worker is not None and self._push_worker.isRunning():
+        if self._push_busy():
             util.notify("Image transfer busy", "An image transfer is already running.", key="image-push")
             return
         log.info("Pushing %d image(s) to the phone", len(files))
@@ -1337,6 +1412,123 @@ class Panel:
                 urgency="critical",
             )
             log.warning("Image push failed: %s", errors)
+
+    def _push_busy(self) -> bool:
+        return any(
+            worker is not None and worker.isRunning()
+            for worker in (self._push_worker, self._send_worker)
+        )
+
+    def send_files(self) -> None:
+        files, _ = QFileDialog.getOpenFileNames(
+            self.tab,
+            "Send file(s) to the phone",
+            str(Path.home()),
+            "All files (*)",
+        )
+        if files:
+            self._send_files([Path(name) for name in files])
+
+    def _send_files(self, files: list[Path]) -> None:
+        if not files:
+            return
+        paths_to_send = [Path(path).expanduser() for path in files]
+        missing = next((path for path in paths_to_send if not path.is_file()), None)
+        if missing is not None:
+            util.notify(
+                "File transfer failed",
+                f"Not a file: {missing}",
+                key="file-send",
+                urgency="critical",
+            )
+            return
+        if paths.adb_bin() is None:
+            util.notify(
+                "File transfer failed",
+                "adb was not found.",
+                key="file-send",
+                urgency="critical",
+            )
+            return
+        if self._push_busy():
+            util.notify(
+                "File transfer busy",
+                "A file transfer is already running.",
+                key="file-send",
+            )
+            return
+        log.info("Pushing %d file(s) to the phone", len(paths_to_send))
+        self._send_worker = PushFilesWorker(self.serial, paths_to_send)
+        self._send_worker.done.connect(self._send_done)
+        self._send_worker.start()
+
+    def _send_done(self, sent: int, errors: str) -> None:
+        if sent:
+            body = f"{sent} file(s) saved to the phone's Download/PixelPanel folder."
+            if errors:
+                body += f"\n{errors}"
+            title = "File sent to phone" if sent == 1 else "Files sent to phone"
+            util.notify(title, body, key="file-send")
+            log.info("Pushed %d file(s) to the phone", sent)
+        else:
+            util.notify(
+                "File transfer failed",
+                errors or "No files were sent.",
+                key="file-send",
+                urgency="critical",
+            )
+            log.warning("File push failed: %s", errors)
+
+    def browse_phone_files(self) -> None:
+        if self._quitting:
+            return
+        dialog = PhoneFileDialog(self.serial)
+        if dialog.exec() != QDialog.Accepted:
+            return
+        if not dialog.selected_files or dialog.destination is None:
+            return
+        self._pull_files(dialog.selected_files, dialog.destination)
+
+    def _pull_files(self, remote_paths: list[str], destination: Path) -> None:
+        if not remote_paths:
+            return
+        if paths.adb_bin() is None:
+            util.notify(
+                "Download failed",
+                "adb was not found.",
+                key="file-pull",
+                urgency="critical",
+            )
+            return
+        if self._pull_worker is not None and self._pull_worker.isRunning():
+            util.notify(
+                "File transfer busy",
+                "A download is already running.",
+                key="file-pull",
+            )
+            return
+        log.info("Pulling %d file(s) from the phone", len(remote_paths))
+        self._pull_worker = PullFilesWorker(self.serial, remote_paths, destination)
+        self._pull_worker.done.connect(self._pull_done)
+        self._pull_worker.start()
+
+    def _pull_done(self, count: int, destination: str, errors: str) -> None:
+        location = _friendly_path(Path(destination))
+        if count:
+            body = f"{count} file(s) saved to {location}."
+            if errors:
+                body += f"\n{errors}"
+            title = "File downloaded" if count == 1 else "Files downloaded"
+            util.notify(title, body, key="file-pull")
+            log.info("Pulled %d file(s) from the phone", count)
+        else:
+            util.notify(
+                "Download failed",
+                errors or "No files were downloaded.",
+                key="file-pull",
+                urgency="critical",
+            )
+            log.warning("File pull failed: %s", errors)
 
     def send_screenshot(self) -> None:
         binary = paths.adb_bin()
@@ -1565,7 +1757,12 @@ class Panel:
                     except ProcessLookupError:
                         pass
         self.scrcpy = None
-        for worker in (self._screenshot_worker, self._push_worker):
+        for worker in (
+            self._screenshot_worker,
+            self._push_worker,
+            self._send_worker,
+            self._pull_worker,
+        ):
             if worker is not None and worker.isRunning():
                 worker.wait(2500)
         try:

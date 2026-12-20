@@ -145,12 +145,21 @@ def main(argv: list[str] | None = None) -> int:
             "screenshot",
             "send-clipboard",
             "send-image",
+            "send-file",
+            "browse-files",
             "mic",
             "rotate",
         ),
-        help="toggle (default), show, hide, stop, status, settings, screenshot, send-clipboard, send-image, mic, rotate, or doctor",
+        help=(
+            "toggle (default), show, hide, stop, status, settings, screenshot, send-clipboard, "
+            "send-image, send-file, browse-files, mic, rotate, or doctor"
+        ),
     )
-    parser.add_argument("argument", nargs="?", help="image path for send-image, or on/off/toggle for mic")
+    parser.add_argument(
+        "argument",
+        nargs="?",
+        help="image/file path for send-image or send-file, or on/off/toggle for mic",
+    )
     args = parser.parse_args(argv)
 
     if args.command == "doctor":
@@ -173,15 +182,19 @@ def main(argv: list[str] | None = None) -> int:
             print("Usage: pixel-panel send-image /path/to/image.png", file=sys.stderr)
             return 2
         command = f"{command} {args.argument}"
+    elif command == "send-file":
+        if not args.argument:
+            print("Usage: pixel-panel send-file /path/to/file", file=sys.stderr)
+            return 2
+        command = f"{command} {args.argument}"
     elif command == "mic":
         command = f"mic {args.argument or 'toggle'}"
     reply = panel_control.send(command)
     if reply is None:
         return _not_running(command)
-
-    if command == "status":
-        print(reply)
-        return 0
+    if reply.startswith("error"):
+        print(reply, file=sys.stderr)
+        return 1
     print(reply)
     return 0
 

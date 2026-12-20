@@ -41,6 +41,9 @@ right-click it for more options.
   Copying text on the phone still syncs back automatically.
 - **Screenshots:** one button captures the phone screen to the PC clipboard and
   saves it under `~/Pictures/Pixel Panel`.
+- **File transfer:** send files from the PC to the phone's
+  `Download/PixelPanel` folder, or browse the phone's storage in a dialog and
+  download selected files to a folder on the PC.
 - **Notification mirroring:** phone notifications appear as desktop
   notifications while the panel is open.
 - **Phone microphone:** opt-in toggle that exposes the phone mic as a PipeWire
@@ -123,6 +126,8 @@ pixel-panel doctor
 | Send PC clipboard to phone | Click the overlapping-pages icon (text or image; text is also pasted) |
 | Copy phone screenshot to PC | Click the camera icon |
 | Send image file to phone | Right-click → **Send image file to phone…** |
+| Send files to phone | Right-click → **Send file(s) to phone…** |
+| Browse & download phone files | Right-click → **Browse & download phone files…** |
 | Phone microphone on/off | Right-click → **Turn phone microphone on/off** |
 | More options | Right-click the handle |
 | Fit after rotating the phone | Right-click → **Fit to phone screen** |
@@ -137,6 +142,8 @@ Terminal extras:
 pixel-panel screenshot                 # phone screenshot -> PC clipboard
 pixel-panel send-clipboard             # PC clipboard -> phone
 pixel-panel send-image ~/pic.png       # image -> phone Pictures/PixelPanel
+pixel-panel send-file ~/report.pdf     # any file -> phone Download/PixelPanel
+pixel-panel browse-files               # open the phone file browser dialog
 pixel-panel rotate                     # rotate the mirrored display 90°
 pixel-panel mic on|off                 # virtual phone microphone
 ```
@@ -155,6 +162,23 @@ to pull a screenshot as an image.
 The battery gauge at the top of the handle fills with the phone's charge level
 and turns blue while charging. The camera button saves a full-resolution
 screenshot under `~/Pictures/Pixel Panel` and puts it on the PC clipboard.
+
+### File transfer
+
+Right-click the handle → **Send file(s) to phone…** to pick one or more files.
+They are copied to `/sdcard/Download/PixelPanel` (shown as
+`Download/PixelPanel` in the phone's Files app). Existing names are preserved;
+a new copy gets a ` (1)`, ` (2)`, and so on. From a terminal,
+`pixel-panel send-file ~/report.pdf` does the same.
+
+Right-click the handle → **Browse & download phone files…** (or run
+`pixel-panel browse-files`) to open a file browser for the phone. Use the
+**Places** list or the **Folder** field to navigate, double-click a folder to
+open it, and select one or more files. Click **Download…**, then choose a
+folder on the PC (it defaults to `~/Downloads`). Transfers run in the
+background, and a downloaded file never overwrites an existing local file —
+it is saved as `name (1).ext` instead. Double-clicking a file or pressing Enter
+on it also starts the download.
 
 ### Optional keyboard shortcut
 
@@ -226,7 +250,7 @@ pixel-panel-watcher (always running, idle at ~0% CPU)
 pixel-panel panel process (only while connected)
       ├── starts bundled adb + scrcpy (XWayland)
       ├── creates the phone bezel, edge handle, and battery polling
-      ├── handles clipboard/image/screenshot/mic extras
+      ├── handles clipboard/image/screenshot/file transfer/mic extras
       └── tells KWin to dock/minimise the scrcpy windows
       │
 udev unplug event
@@ -423,6 +447,9 @@ MIT. See [LICENSE](LICENSE).
 - Docking is KDE Plasma/KWin specific.
 - USB only; no wireless adb.
 - One phone at a time.
+- File transfer copies adb-accessible files; Android's protected system and
+  app-private directories are not readable without root. Transfers have no
+  progress bar or cancel button yet.
 - Notification mirroring is display-only (no dismiss/actions) and some
   notifications are redacted by Android.
 - The phone microphone is an opt-in PipeWire source; main media audio keeps
